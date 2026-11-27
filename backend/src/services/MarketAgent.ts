@@ -77,7 +77,61 @@ export class MarketAgent {
     }
 
     /**
-     * 3. Brain: Analyzes Data using OpenRouter (Gemini)
+     * Helper: Calls OpenRouter Chat Completions with ordered model fallback chain.
+     * Omits deprecated Gemini 4 sampling parameters (temperature, top_p, top_k)
+     * and enforces an output token budget >= 8192 (thinking + final output).
+     */
+    private async callOpenRouterJson(
+        models: string[],
+        messages: Array<{ role: string; content: string }>,
+        maxTokens: number = 16384
+    ): Promise<any> {
+        let lastError: unknown = null;
+
+        for (const model of models) {
+            try {
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${process.env.OPENROUTER_API_KEY}`,
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        model,
+                        messages,
+                        max_tokens: Math.max(maxTokens, 8192)
+                    })
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    console.error(`❌ OpenRouter API Error [${model}] (${response.status}):`, errorText);
+                    lastError = new Error(`OpenRouter API [${model}] responded with status ${response.status}`);
+                    continue;
+                }
+
+                const json = await response.json() as any;
+
+                if (!json.choices || !json.choices.length || !json.choices[0].message?.content) {
+                    console.error(`❌ Invalid OpenRouter Response Structure [${model}]:`, JSON.stringify(json, null, 2));
+                    lastError = new Error(`Invalid API response structure from ${model}`);
+                    continue;
+                }
+
+                const content = String(json.choices[0].message.content);
+                const cleanJson = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+                return JSON.parse(cleanJson);
+            } catch (error) {
+                console.error(`❌ OpenRouter request failed [${model}]:`, error);
+                lastError = error;
+            }
+        }
+
+        throw lastError instanceof Error ? lastError : new Error('All OpenRouter Gemini 4 models failed');
+    }
+
+    /**
+     * 3. Brain: Analyzes Data using OpenRouter (Gemini 4 Hydrogen fast tier)
      */
     async analyze(news: NewsItem[], marketData: any) {
         console.log('🧠 Agent Analyzing Data...');
@@ -138,43 +192,18 @@ export class MarketAgent {
     `;
 
         try {
-            const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-                method: "POST",
-                headers: {
-                    "Authorization": `Bearer ${process.env.OPENROUTER_API_KEY}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    "model": "google/gemini-2.0-flash-exp:free", // Fallback to a known reliable model
-                    "messages": [
-                        { "role": "system", "content": systemPrompt },
-                        { "role": "user", "content": context }
-                    ],
-                    "temperature": 0.4
-                })
-            });
+            const fastModel = process.env.GEMINI_TEXT_MODEL || "google/gemini-4-hydrogen";
+            const deepModel = process.env.GEMINI_DEEP_MODEL || "google/gemini-4-neon";
+            const models = fastModel === deepModel ? [fastModel] : [fastModel, deepModel];
 
-            if (!response.ok) {
-                const errorText = await response.text();
-                console.error(`❌ OpenRouter API Error (${response.status}):`, errorText);
-                throw new Error(`OpenRouter API responded with status ${response.status}`);
-            }
-
-            const json = await response.json() as any;
-
-            // Log response for debugging (truncated)
-            // console.log('OpenRouter Response:', JSON.stringify(json).substring(0, 200) + '...');
-
-            if (!json.choices || !json.choices.length || !json.choices[0].message) {
-                console.error('❌ Invalid OpenRouter Response Structure:', JSON.stringify(json, null, 2));
-                throw new Error('Invalid API response structure');
-            }
-
-            const content = json.choices[0].message.content;
-
-            // Clean JSON if md blocks exist
-            const cleanJson = content.replace(/```json/g, '').replace(/```/g, '').trim();
-            return JSON.parse(cleanJson);
+            return await this.callOpenRouterJson(
+                models,
+                [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: context }
+                ],
+                16384
+            );
 
         } catch (error) {
             console.error('AI Analysis Failed:', error);
@@ -196,7 +225,7 @@ export class MarketAgent {
 
     /**
      * 4. GENERATES "WHAT-IF" SCENARIO SIMULATION
-     * Uses Generative AI to predict market impact of a hypothetical scenario
+     * Uses Gemini 4 Neon (deep tier) with automatic Gemini 4 Hydrogen fallback
      */
     async generateScenarioSimulation(scenario: string) {
         console.log(`🧠 Agent Simulating Scenario: "${scenario}"`);
@@ -239,28 +268,18 @@ export class MarketAgent {
     `;
 
         try {
-            const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-                method: "POST",
-                headers: {
-                    "Authorization": `Bearer ${process.env.OPENROUTER_API_KEY}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    "model": "google/gemini-3-flash-preview",
-                    "messages": [
-                        { "role": "system", "content": systemPrompt },
-                        { "role": "user", "content": `Simulate this scenario: ${scenario}` }
-                    ],
-                    "temperature": 0.5
-                })
-            });
+            const deepModel = process.env.GEMINI_DEEP_MODEL || "google/gemini-4-neon";
+            const fastModel = process.env.GEMINI_TEXT_MODEL || "google/gemini-4-hydrogen";
+            const models = deepModel === fastModel ? [deepModel] : [deepModel, fastModel];
 
-            const json = await response.json() as any;
-            const content = json.choices[0].message.content;
-
-            // Clean JSON
-            const cleanJson = content.replace(/```json/g, '').replace(/```/g, '').trim();
-            return JSON.parse(cleanJson);
+            return await this.callOpenRouterJson(
+                models,
+                [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: `Simulate this scenario: ${scenario}` }
+                ],
+                16384
+            );
 
         } catch (error) {
             console.error('AI Simulation Failed:', error);

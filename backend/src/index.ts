@@ -39,7 +39,9 @@ const schema = {
     SUPABASE_URL: { type: 'string' },
     SUPABASE_SERVICE_ROLE_KEY: { type: 'string' },
     NODE_ENV: { type: 'string', default: 'development' },
-    OPENROUTER_API_KEY: { type: 'string' }
+    OPENROUTER_API_KEY: { type: 'string' },
+    GEMINI_TEXT_MODEL: { type: 'string', default: 'google/gemini-4-hydrogen' },
+    GEMINI_DEEP_MODEL: { type: 'string', default: 'google/gemini-4-neon' }
   }
 };
 
