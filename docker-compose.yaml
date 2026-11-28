@@ -18,6 +18,8 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - FRED_API_KEY=${FRED_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - GEMINI_TEXT_MODEL=${GEMINI_TEXT_MODEL:-google/gemini-4-hydrogen}
+      - GEMINI_DEEP_MODEL=${GEMINI_DEEP_MODEL:-google/gemini-4-neon}
     restart: unless-stopped
     networks:
       - finansal-network
